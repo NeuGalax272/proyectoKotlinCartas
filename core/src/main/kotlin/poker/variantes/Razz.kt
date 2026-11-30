@@ -9,7 +9,8 @@ import poker.modelo.Variante
 
 class RazzReglas(
     private val evaluador: EvaluadorBajoRazz = EvaluadorBajoRazz()
-) : ReglasVariante, PlanDeReparto by RepartoStud() {
+) : ReglasVariante, PlanDeReparto by RepartoStud(),
+    ModalidadDeApuestas by ApuestasStud(SentidoDeMano.BAJA) {
 
     override val variante: Variante = Variante.RAZZ
     override val valorador: ValoradorDeMano =
