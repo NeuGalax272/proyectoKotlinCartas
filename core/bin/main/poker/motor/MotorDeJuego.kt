@@ -71,8 +71,12 @@ class MotorDeJuego(
         val comunitarias = repartoInicial.comunitarias
         val primeraCalle = regla.calles.first()
 
+        val pendientes = repartidos
+            .filter { it.estado == EstadoJugador.Activo }
+            .map { it.asiento }
+            .toSet()
         val primerTurnoIndex = (dealerIndex + 3) % n
-        val asientoPrimerTurno = repartidos[primerTurnoIndex].asiento
+        val asientoPrimerTurno = siguienteConPendiente(repartidos, primerTurnoIndex, pendientes)
 
         return EstadoMano(
             variante = variante,
@@ -88,6 +92,7 @@ class MotorDeJuego(
             ciegaGrande = ciegaGrande,
             manoTerminada = false,
             ganadores = emptyList(),
+            pendientes = pendientes,
             historialAcciones = listOf(
                 "Inicia mano de ${variante.nombreCompleto}",
                 "${repartidos[sbIndex].nombre} paga ciega chica ($ciegaChica)",
@@ -229,6 +234,7 @@ class MotorDeJuego(
                 jugadores = nuevosJugadores.map { it.copy(aporteEnCalle = 0) },
                 bote = 0,
                 turnoActual = null,
+                pendientes = emptySet(),
                 manoTerminada = true,
                 ganadores = listOf(GanadorInfo(ganador, totalBote, "Todos los demás se retiraron")),
                 historialAcciones = estado.historialAcciones + mensajeHistorial +
@@ -236,28 +242,32 @@ class MotorDeJuego(
             )
         }
 
-        // Buscar siguiente turno
-        val siguienteAsiento = buscarSiguienteTurno(estado, nuevosJugadores, estado.turnoActual!!, nuevaApuestaMasAlta)
-
-        if (siguienteAsiento != null) {
-            // Continúa la ronda de apuestas en esta misma calle
-            return estado.copy(
-                jugadores = nuevosJugadores,
-                apuestaMasAlta = nuevaApuestaMasAlta,
-                subidaMinima = nuevaSubidaMinima,
-                turnoActual = siguienteAsiento,
-                historialAcciones = estado.historialAcciones + mensajeHistorial
-            )
+        // Una subida reabre la acción para todos los demás; si no, solo se quita a quien actuó.
+        val seSubio = nuevaApuestaMasAlta > estado.apuestaMasAlta
+        val nuevosPendientes: Set<Int> = if (seSubio) {
+            nuevosJugadores
+                .filter { it.estado == EstadoJugador.Activo && it.asiento != jugador.asiento }
+                .map { it.asiento }
+                .toSet()
         } else {
-            // Ronda de apuestas completada: pasar al siguiente estado/calle
-            return avanzarCalle(
-                estado.copy(
-                    jugadores = nuevosJugadores,
-                    apuestaMasAlta = nuevaApuestaMasAlta,
-                    subidaMinima = nuevaSubidaMinima,
-                    historialAcciones = estado.historialAcciones + mensajeHistorial
-                )
-            )
+            estado.pendientes - jugador.asiento
+        }
+
+        val siguienteAsiento = siguienteConPendiente(nuevosJugadores, indexJugador + 1, nuevosPendientes)
+        val estadoIntermedio = estado.copy(
+            jugadores = nuevosJugadores,
+            apuestaMasAlta = nuevaApuestaMasAlta,
+            subidaMinima = nuevaSubidaMinima,
+            pendientes = nuevosPendientes,
+            historialAcciones = estado.historialAcciones + mensajeHistorial
+        )
+
+        return if (siguienteAsiento != null) {
+            // Continúa la ronda de apuestas en esta misma calle
+            estadoIntermedio.copy(turnoActual = siguienteAsiento)
+        } else {
+            // Ronda de apuestas completada: pasar a la siguiente calle
+            avanzarCalle(estadoIntermedio)
         }
     }
 
@@ -271,46 +281,18 @@ class MotorDeJuego(
         else -> false
     }
 
-    private fun buscarSiguienteTurno(
-        estado: EstadoMano,
+    /** Primer jugador activo con acción pendiente, recorriendo la mesa desde [desdeIndex]. */
+    private fun siguienteConPendiente(
         jugadores: List<Jugador>,
-        asientoActual: Int,
-        apuestaMasAlta: Int
+        desdeIndex: Int,
+        pendientes: Set<Int>
     ): Int? {
         val n = jugadores.size
-        val actualIdx = jugadores.indexOfFirst { it.asiento == asientoActual }
-
-        for (i in 1 until n) {
-            val candidate = jugadores[(actualIdx + i) % n]
-            if (candidate.estado == EstadoJugador.Activo && candidate.aporteEnCalle < apuestaMasAlta) {
-                return candidate.asiento
-            }
-        }
-
-        // Si nadie ha apostado ni subido en esta calle, los jugadores que van después
-        // en el orden de acción todavía no han actuado (pasar o la opción de la ciega grande)
-        if (apuestaMasAlta == apuestaInicialDeLaCalle(estado)) {
-            val orden = ordenDeAccionEnCalle(estado)
-            return orden
-                .drop(orden.indexOf(asientoActual) + 1)
-                .firstOrNull { asiento -> jugadores.first { it.asiento == asiento }.estado == EstadoJugador.Activo }
+        for (i in 0 until n) {
+            val j = jugadores[(desdeIndex + i) % n]
+            if (j.estado == EstadoJugador.Activo && j.asiento in pendientes) return j.asiento
         }
         return null
-    }
-
-    // Apuesta con la que arranca la calle: la ciega grande en la primera, cero en las demás
-    private fun apuestaInicialDeLaCalle(estado: EstadoMano): Int =
-        if (estado.calle == reglasPara(estado.variante).calles.first()) estado.ciegaGrande else 0
-
-    // Asientos en el orden en que actúan en la calle actual
-    private fun ordenDeAccionEnCalle(estado: EstadoMano): List<Int> {
-        val n = estado.jugadores.size
-        val primerIndice = if (estado.calle == reglasPara(estado.variante).calles.first()) {
-            estado.dealerIndex + 3
-        } else {
-            estado.dealerIndex + 1
-        }
-        return (0 until n).map { estado.jugadores[(primerIndice + it) % n].asiento }
     }
 
     private fun avanzarCalle(estado: EstadoMano): EstadoMano {
@@ -337,18 +319,14 @@ class MotorDeJuego(
         val jugadoresRepartidos = reparto.jugadores
         val nuevasComunitarias = reparto.comunitarias
 
+        // Todos los activos deben actuar en la nueva calle (si solo queda uno con fichas, no hay decisión).
+        val activos = jugadoresRepartidos.filter { it.estado == EstadoJugador.Activo }
+        val pendientes = if (activos.size > 1) activos.map { it.asiento }.toSet() else emptySet()
         // Primer jugador activo a la izquierda del dealer
-        val n = jugadoresRepartidos.size
-        var primerTurno: Int? = null
-        for (i in 1..n) {
-            val j = jugadoresRepartidos[(estado.dealerIndex + i) % n]
-            if (j.estado == EstadoJugador.Activo) {
-                primerTurno = j.asiento
-                break
-            }
-        }
+        val primerTurno = siguienteConPendiente(jugadoresRepartidos, estado.dealerIndex + 1, pendientes)
 
         val nuevoEstado = estado.copy(
+            pendientes = pendientes,
             calle = siguienteCalle,
             jugadores = jugadoresRepartidos,
             comunitarias = nuevasComunitarias,
