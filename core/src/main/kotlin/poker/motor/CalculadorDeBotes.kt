@@ -39,6 +39,18 @@ class CalculadorDeBotes {
             nivelAnterior = nivel
         }
 
-        return DistribucionBotes(botes, devoluciones)
+        // Botes consecutivos con los mismos elegibles son un solo bote (p. ej. cuando
+        // quien puso un nivel intermedio se retiró): no hay bote secundario real.
+        val fusionados = mutableListOf<Bote>()
+        for (bote in botes) {
+            val ultimo = fusionados.lastOrNull()
+            if (ultimo != null && ultimo.asientosElegibles == bote.asientosElegibles) {
+                fusionados[fusionados.lastIndex] = ultimo.copy(monto = ultimo.monto + bote.monto)
+            } else {
+                fusionados += bote
+            }
+        }
+
+        return DistribucionBotes(fusionados, devoluciones)
     }
 }
