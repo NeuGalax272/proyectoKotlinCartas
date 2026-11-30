@@ -12,7 +12,8 @@ import poker.modelo.Variante
 class SevenCardHiLoReglas(
     private val evaluadorAlto: EvaluadorAlto = EvaluadorAlto(),
     private val evaluadorBajo: EvaluadorBajoOcho = EvaluadorBajoOcho()
-) : ReglasVariante, PlanDeReparto by RepartoStud() {
+) : ReglasVariante, PlanDeReparto by RepartoStud(),
+    ModalidadDeApuestas by ApuestasStud(SentidoDeMano.ALTA) {
 
     override val variante: Variante = Variante.SEVEN_CARD_HI_LO
     override val valorador: ValoradorDeMano = ValoradorHiLo(
