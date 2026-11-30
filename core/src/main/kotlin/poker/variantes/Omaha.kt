@@ -10,7 +10,8 @@ import poker.modelo.Variante
 
 class OmahaReglas(
     private val evaluador: EvaluadorAlto = EvaluadorAlto()
-) : ReglasVariante, PlanDeReparto by RepartoComunitario(cartasPropias = 4) {
+) : ReglasVariante, PlanDeReparto by RepartoComunitario(cartasPropias = 4),
+    ModalidadDeApuestas by ApuestasConCiegas() {
 
     override val variante: Variante = Variante.OMAHA
     override val valorador: ValoradorDeMano =
