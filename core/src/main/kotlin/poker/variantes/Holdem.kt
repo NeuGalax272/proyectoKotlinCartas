@@ -9,7 +9,8 @@ import poker.modelo.Variante
 
 class HoldemReglas(
     private val evaluador: EvaluadorAlto = EvaluadorAlto()
-) : ReglasVariante, PlanDeReparto by RepartoComunitario(cartasPropias = 2) {
+) : ReglasVariante, PlanDeReparto by RepartoComunitario(cartasPropias = 2),
+    ModalidadDeApuestas by ApuestasConCiegas() {
 
     override val variante: Variante = Variante.HOLDEM
     override val valorador: ValoradorDeMano =
