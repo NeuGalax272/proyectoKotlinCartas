@@ -36,9 +36,13 @@ data class EstadoMano(
     val ciegaGrande: Int = 20,
     val manoTerminada: Boolean = false,
     val ganadores: List<GanadorInfo> = emptyList(),
-    val historialAcciones: List<String> = emptyList()
+    val historialAcciones: List<String> = emptyList(),
+    val pendientes: Set<Int> = emptySet() // asientos que aún deben actuar en esta calle
 ) {
     init {
+        require(pendientes.all { asiento -> jugadores.any { it.asiento == asiento } }) {
+            "Los pendientes deben corresponder a asientos existentes"
+        }
         require(jugadores.size >= 2) { "Una mano requiere al menos dos jugadores" }
         require(jugadores.map { it.asiento }.toSet().size == jugadores.size) {
             "Los asientos de los jugadores deben ser únicos"
