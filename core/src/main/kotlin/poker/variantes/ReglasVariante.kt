@@ -39,7 +39,7 @@ data class ResultadoReparto(
 )
 
 /** Reglas de una variante: cómo se reparte (heredado de [PlanDeReparto]), cómo se evalúa y cómo la valoran los bots. */
-interface ReglasVariante : PlanDeReparto {
+interface ReglasVariante : PlanDeReparto, ModalidadDeApuestas {
     val variante: Variante
 
     /** Cómo valoran los bots una mano en esta variante. */
