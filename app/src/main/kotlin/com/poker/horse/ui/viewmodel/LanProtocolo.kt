@@ -127,6 +127,7 @@ object LanProtocolo {
         .put("apuestaMasAlta", apuestaMasAlta)
         .put("subidaMinima", subidaMinima)
         .put("ciegaGrande", ciegaGrande)
+        .put("pendientes", JSONArray().apply { pendientes.forEach { put(it) } })
         .put("manoTerminada", manoTerminada)
         .put("ganadores", JSONArray().apply {
             ganadores.forEach { ganador ->
@@ -176,6 +177,9 @@ object LanProtocolo {
             apuestaMasAlta = getInt("apuestaMasAlta"),
             subidaMinima = getInt("subidaMinima"),
             ciegaGrande = getInt("ciegaGrande"),
+            pendientes = optJSONArray("pendientes")
+                ?.let { a -> List(a.length()) { a.getInt(it) }.toSet() }
+                ?: emptySet(),
             manoTerminada = getBoolean("manoTerminada"),
             ganadores = List(ganadoresArray.length()) { index ->
                 val g = ganadoresArray.getJSONObject(index)
@@ -199,3 +203,4 @@ object LanProtocolo {
         Carta(Rango.valueOf(carta.getString("rango")), Palo.valueOf(carta.getString("palo")))
     }
 }
+
