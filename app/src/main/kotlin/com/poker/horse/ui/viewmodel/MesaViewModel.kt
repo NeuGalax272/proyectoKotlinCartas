@@ -121,10 +121,8 @@ class MesaViewModel(
 
         val varianteActual = listaVariantes[indiceVarianteActual]
 
-        // Recargar fichas si alguien se quedó en 0
-        val jugadoresListos = estadoPrevio.jugadores.map { j ->
-            if (j.pila <= 0) j.copy(pila = 1000) else j
-        }
+        // Recargar fichas si alguien se quedó en 0 (lo decide el motor, no la interfaz)
+        val jugadoresListos = motor.recargarFichas(estadoPrevio.jugadores)
 
         val nuevoEstado = motor.iniciarNuevaMano(
             variante = varianteActual,
@@ -158,11 +156,7 @@ class MesaViewModel(
         generadorActual = MazoAleatorio(nuevaSemilla)
 
         val estadoPrevio = _uiState.value.estadoMano
-        val jugadoresActualizados = if (reiniciarFichas) {
-            estadoPrevio.jugadores.map { it.copy(pila = 1000) }
-        } else {
-            estadoPrevio.jugadores.map { if (it.pila <= 0) it.copy(pila = 1000) else it }
-        }
+        val jugadoresActualizados = motor.recargarFichas(estadoPrevio.jugadores, todos = reiniciarFichas)
 
         val nuevoEstado = motor.iniciarNuevaMano(
             variante = nuevaVariante,
@@ -311,4 +305,5 @@ class MesaViewModel(
         }
     }
 }
+
 
