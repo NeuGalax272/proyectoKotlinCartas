@@ -21,6 +21,23 @@ class MotorDeJuego(
     fun reglasPara(variante: Variante): ReglasVariante =
         reglas[variante] ?: error("Variante no soportada: $variante")
 
+    /**
+     * Devuelve las fichas iniciales a quien se quedó sin ellas (o a todos si [todos] es true).
+     * Es el único lugar donde se crean fichas fuera de una mano: la interfaz no modifica pilas.
+     */
+    fun recargarFichas(
+        jugadores: List<Jugador>,
+        fichasIniciales: Int = FICHAS_INICIALES,
+        todos: Boolean = false
+    ): List<Jugador> {
+        require(fichasIniciales > 0) { "Las fichas iniciales deben ser positivas" }
+        return jugadores.map { if (todos || it.pila <= 0) it.copy(pila = fichasIniciales) else it }
+    }
+
+    companion object {
+        const val FICHAS_INICIALES = 1000
+    }
+
     fun iniciarNuevaMano(
         variante: Variante,
         jugadoresActuales: List<Jugador>,
@@ -106,6 +123,11 @@ class MotorDeJuego(
                 estado.jugadores.first { it.asiento == asiento }.estado == EstadoJugador.Activo
         }
 
+    /**
+     * Acciones legales con apuestas de tamaño fijo: la apuesta o subida tiene el monto que fija la
+     * variante para la calle. El all-in solo es legal cuando la pila no alcanza para igualar o
+     * para una subida completa; con fichas de sobra, apostar es siempre la apuesta fija.
+     */
     fun accionesLegales(estado: EstadoMano): Set<Accion> {
         if (estado.manoTerminada || estado.turnoActual == null) return emptySet()
 
@@ -116,13 +138,9 @@ class MotorDeJuego(
         val opciones = mutableSetOf<Accion>()
 
         if (aIgualar <= 0) {
-            // No hay apuesta pendiente que igualar
+            // No hay apuesta pendiente que igualar (si la apuesta fija excede su pila, apuesta todo)
             opciones.add(Accion.Check)
-            if (jugador.pila > 0) {
-                val montoApuesta = minOf(estado.subidaMinima, jugador.pila)
-                opciones.add(Accion.Bet(montoApuesta))
-                opciones.add(Accion.AllIn(jugador.pila))
-            }
+            opciones.add(Accion.Bet(minOf(estado.subidaMinima, jugador.pila)))
         } else {
             // Hay apuesta pendiente
             opciones.add(Accion.Fold)
@@ -134,8 +152,10 @@ class MotorDeJuego(
                 val montoSubida = aIgualar + estado.subidaMinima
                 if (jugador.pila >= montoSubida) {
                     opciones.add(Accion.Raise(montoSubida))
+                } else {
+                    // Subida incompleta: va con todo lo que tiene
+                    opciones.add(Accion.AllIn(jugador.pila))
                 }
-                opciones.add(Accion.AllIn(jugador.pila))
             }
         }
         return opciones
