@@ -82,6 +82,9 @@ class RepartoStud : PlanDeReparto {
         mazo: List<Carta>,
         jugadores: List<Jugador>
     ): ResultadoReparto {
+        require(jugadores.size <= MAX_JUGADORES) {
+            "Stud admite como máximo $MAX_JUGADORES jugadores (7 cartas cada uno con un mazo de 52)"
+        }
         val actualizados = jugadores.mapIndexed { i, jugador ->
             jugador.copy(
                 cartas = mazo.subList(i * CARTAS_INICIALES, (i + 1) * CARTAS_INICIALES).toList(),
@@ -111,5 +114,7 @@ class RepartoStud : PlanDeReparto {
 
     private companion object {
         const val CARTAS_INICIALES = 3
+        const val MAX_JUGADORES = 7
     }
 }
+
