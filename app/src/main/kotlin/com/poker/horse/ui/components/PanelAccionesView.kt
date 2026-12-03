@@ -15,15 +15,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -40,7 +34,6 @@ import com.poker.horse.ui.theme.SuperficieOscura
 import com.poker.horse.ui.theme.VerdeCall
 import com.poker.horse.ui.theme.LineaSuperficie
 import com.poker.horse.ui.theme.MarfilCarta
-import com.poker.horse.ui.theme.SuperficieVariante
 import com.poker.horse.ui.theme.TextoSecundario
 import poker.modelo.Accion
 import poker.modelo.Jugador
@@ -78,20 +71,10 @@ fun PanelAccionesView(
     }
 
     val pilaHumano = jugadorHumano.pila
-    val aporteHumano = jugadorHumano.aporteEnCalle
-    val aIgualar = maxOf(0, apuestaMasAlta - aporteHumano)
 
-    val tieneBet = accionesLegales.any { it is Accion.Bet }
-    val tieneRaise = accionesLegales.any { it is Accion.Raise }
-
-    var montoSeleccionado by remember(apuestaMasAlta, pilaHumano) {
-        val baseMinima = when {
-            tieneBet -> accionesLegales.filterIsInstance<Accion.Bet>().firstOrNull()?.monto ?: 20
-            tieneRaise -> accionesLegales.filterIsInstance<Accion.Raise>().firstOrNull()?.monto ?: (aIgualar + 20)
-            else -> 20
-        }
-        mutableIntStateOf(minOf(baseMinima, pilaHumano))
-    }
+    // Con apuestas de tamaño fijo, el motor dicta el monto exacto: la pantalla solo lo muestra.
+    val accionBet = accionesLegales.filterIsInstance<Accion.Bet>().firstOrNull()
+    val accionRaise = accionesLegales.filterIsInstance<Accion.Raise>().firstOrNull()
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -111,50 +94,6 @@ fun PanelAccionesView(
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp
             )
-            if ((tieneBet || tieneRaise) && pilaHumano > aIgualar) {
-                val minMonto = if (tieneBet) {
-                    accionesLegales.filterIsInstance<Accion.Bet>().first().monto
-                } else {
-                    accionesLegales.filterIsInstance<Accion.Raise>().first().monto
-                }
-                val maxMonto = pilaHumano
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Monto",
-                        color = OroFichas,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        BotonRapido("Mín.") { montoSeleccionado = minMonto }
-                        BotonRapido("1/2 Bote") {
-                            montoSeleccionado = maxOf(minMonto, minOf(maxMonto, boteTotal / 2))
-                        }
-                        BotonRapido("Bote") {
-                            montoSeleccionado = maxOf(minMonto, minOf(maxMonto, boteTotal))
-                        }
-                        BotonRapido("Máx.") { montoSeleccionado = maxMonto }
-                    }
-                }
-
-                Slider(
-                    value = montoSeleccionado.toFloat(),
-                    onValueChange = { montoSeleccionado = it.toInt() },
-                    valueRange = minMonto.toFloat()..maxMonto.toFloat(),
-                    colors = SliderDefaults.colors(
-                        thumbColor = OroFichas,
-                        activeTrackColor = NaranjaBet
-                    ),
-                    modifier = Modifier.height(32.dp)
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-            }
-
             // Fila de botones principales filtrados por acciones legales
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -196,22 +135,22 @@ fun PanelAccionesView(
                     }
                 }
 
-                // BET / RAISE
-                if (tieneBet) {
+                // BET / RAISE (monto fijo definido por el motor)
+                if (accionBet != null) {
                     BotonAccion(
-                        texto = "Apostar\n$$montoSeleccionado",
+                        texto = "Apostar\n$${accionBet.monto}",
                         color = NaranjaBet,
                         modifier = Modifier.weight(1.2f)
                     ) {
-                        onEjecutarAccion(Accion.Bet(montoSeleccionado))
+                        onEjecutarAccion(accionBet)
                     }
-                } else if (tieneRaise) {
+                } else if (accionRaise != null) {
                     BotonAccion(
-                        texto = "Subir\n$$montoSeleccionado",
+                        texto = "Subir\n$${accionRaise.monto}",
                         color = NaranjaBet,
                         modifier = Modifier.weight(1.2f)
                     ) {
-                        onEjecutarAccion(Accion.Raise(montoSeleccionado))
+                        onEjecutarAccion(accionRaise)
                     }
                 }
 
@@ -307,26 +246,6 @@ private fun BotonAccion(
             fontSize = 11.sp,
             lineHeight = 12.sp,
             maxLines = 2
-        )
-    }
-}
-
-@Composable
-private fun BotonRapido(
-    texto: String,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        color = SuperficieVariante,
-        shape = RoundedCornerShape(4.dp)
-    ) {
-        Text(
-            text = texto,
-            color = Color.White,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
         )
     }
 }
