@@ -13,9 +13,11 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +59,20 @@ class InicioViewModel(application: Application) : AndroidViewModel(application) 
     @Volatile private var listenerRegistro: NsdManager.RegistrationListener? = null
     private var bucleServidor: Job? = null
     @Volatile private var salaIniciada = false
+
+    // Android prohíbe escribir en un socket desde el hilo principal (NetworkOnMainThreadException).
+    // Todos los envíos pasan por un único hilo propio: no bloquean la interfaz y conservan el orden.
+    private val despachadorEnvio = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+
+    private fun enviarEnSegundoPlano(bloque: () -> Unit) {
+        viewModelScope.launch(despachadorEnvio) {
+            try {
+                bloque()
+            } catch (_: Exception) {
+                // Un dispositivo que perdió la conexión no debe cerrar la aplicación.
+            }
+        }
+    }
 
     fun registrarNombre(nombre: String) {
         val limpio = nombre.trim().take(24)
@@ -368,20 +384,26 @@ class InicioViewModel(application: Application) : AndroidViewModel(application) 
             jugadoresHumanos.toList()
         }
         val mensaje = LanProtocolo.mensajeInicio(actual.pin, actual.modoSeleccionado, jugadores)
-        clientes.values.forEach { it.enviar(mensaje) }
+        val destinatarios = clientes.values.toList()
+        enviarEnSegundoPlano { destinatarios.forEach { it.enviar(mensaje) } }
         _uiState.update { it.copy(pantalla = PantallaInicio.PARTIDA, jugadoresSala = jugadores, mensaje = null) }
     }
 
     fun enviarAccion(accion: Accion) {
         val actual = _uiState.value
         if (actual.esAnfitrion || actual.pantalla != PantallaInicio.PARTIDA) return
-        clienteLan?.enviar(LanProtocolo.mensajeAccion(actual.idJugadorLocal, accion))
+        val cliente = clienteLan ?: return
+        enviarEnSegundoPlano { cliente.enviar(LanProtocolo.mensajeAccion(actual.idJugadorLocal, accion)) }
     }
 
     fun publicarEstado(remoto: EstadoRemoto) {
         if (!_uiState.value.esAnfitrion || _uiState.value.pantalla != PantallaInicio.PARTIDA) return
-        val mensaje = LanProtocolo.mensajeEstado(remoto)
-        clientes.values.forEach { it.enviar(mensaje) }
+        val destinatarios = clientes.values.toList()
+        if (destinatarios.isEmpty()) return
+        enviarEnSegundoPlano {
+            val mensaje = LanProtocolo.mensajeEstado(remoto)
+            destinatarios.forEach { it.enviar(mensaje) }
+        }
     }
 
     fun volverAlMenu() {
@@ -409,6 +431,7 @@ class InicioViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         detenerRed()
+        despachadorEnvio.close()
         super.onCleared()
     }
 
