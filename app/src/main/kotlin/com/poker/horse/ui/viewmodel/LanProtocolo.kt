@@ -66,6 +66,14 @@ object LanProtocolo {
         val array = json.getJSONArray("jugadores")
         return List(array.length()) { array.getJSONObject(it).aJugadorSala() }
     }
+    
+    fun mensajePing(): JSONObject = JSONObject().put("tipo", "ping")
+
+    fun mensajeSalaCerrada(motivo: String): JSONObject = JSONObject()
+        .put("tipo", "sala_cerrada")
+        .put("motivo", motivo)
+
+    fun mensajeSalir(): JSONObject = JSONObject().put("tipo", "salir")
 
     private fun JugadorSala.aJson() = JSONObject()
         .put("id", id)
