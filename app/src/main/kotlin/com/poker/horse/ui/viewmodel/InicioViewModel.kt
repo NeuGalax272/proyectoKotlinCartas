@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -147,6 +148,17 @@ class InicioViewModel(application: Application) : AndroidViewModel(application) 
                     return@launch
                 }
                 registrarServicio(pin, server.localPort)
+
+                // Latido periódico para que los clientes detecten si el anfitrión pierde red o cierra la app
+                launch(Dispatchers.IO) {
+                    while (isActive && !server.isClosed) {
+                        delay(INTERVALO_PING_MS)
+                        if (server.isClosed) break
+                        val ping = LanProtocolo.mensajePing()
+                        clientes.values.forEach { it.enviar(ping) }
+                    }
+                }
+
                 while (isActive && !server.isClosed) {
                     val socket = server.accept()
                     socketsAbiertos += socket
@@ -262,10 +274,15 @@ class InicioViewModel(application: Application) : AndroidViewModel(application) 
         val nombre = _uiState.value.nombreUsuario
         _uiState.update { it.copy(conectando = true, mensaje = "Buscando sala $pin en la red local…", pin = pin, idJugadorLocal = id) }
         viewModelScope.launch(Dispatchers.IO) {
+            var clienteActual: ClienteLan? = null
             try {
                 val servicio = withTimeout(TIEMPO_BUSQUEDA_MS) { descubrirServicio(pin) }
-                val socket = Socket().apply { connect(java.net.InetSocketAddress(servicio.host, servicio.port), 8000) }
+                val socket = Socket().apply {
+                    connect(java.net.InetSocketAddress(servicio.host, servicio.port), 8000)
+                    soTimeout = TIMEOUT_LECTURA_MS
+                }
                 val cliente = ClienteLan(socket)
+                clienteActual = cliente
                 clienteLan = cliente
                 cliente.enviar(LanProtocolo.mensajeIngreso(id, nombre))
                 val respuesta = cliente.entrada.readLine() ?: error("El anfitrión cerró la conexión.")
@@ -278,19 +295,28 @@ class InicioViewModel(application: Application) : AndroidViewModel(application) 
                     val linea = cliente.entrada.readLine() ?: break
                     procesarMensajeCliente(JSONObject(linea))
                 }
-                if (isActive) _uiState.update { it.copy(mensaje = "Se perdió la conexión con la sala.", conectando = false) }
+                if (isActive && clienteLan === cliente && _uiState.value.pantalla != PantallaInicio.MENU) {
+                    salirDeSalaPorDesconexion("El anfitrión abandonó la partida.")
+                }
             } catch (e: Exception) {
-                clienteLan?.cerrar()
-                clienteLan = null
-                _uiState.update {
-                    it.copy(
-                        conectando = false,
-                        mensaje = when {
-                            e is kotlinx.coroutines.TimeoutCancellationException -> "No se encontró una sala con ese PIN en la red local."
-                            e.message?.contains("La sala ya inició", ignoreCase = true) == true -> e.message
-                            else -> e.message ?: "No fue posible conectarse a la sala."
-                        }
-                    )
+                clienteActual?.cerrar()
+                // Si el propio usuario salió voluntariamente (volverAlMenu/detenerRed), no sobrescribir estado
+                if (clienteActual != null && clienteLan !== clienteActual) return@launch
+
+                if (_uiState.value.pantalla == PantallaInicio.PARTIDA || _uiState.value.pantalla == PantallaInicio.LOBBY) {
+                    salirDeSalaPorDesconexion("Se perdió la conexión con el anfitrión.")
+                } else {
+                    clienteLan = null
+                    _uiState.update {
+                        it.copy(
+                            conectando = false,
+                            mensaje = when {
+                                e is kotlinx.coroutines.TimeoutCancellationException -> "No se encontró una sala con ese PIN en la red local."
+                                e.message?.contains("La sala ya inició", ignoreCase = true) == true -> e.message
+                                else -> e.message ?: "No fue posible conectarse a la sala."
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -329,8 +355,22 @@ class InicioViewModel(application: Application) : AndroidViewModel(application) 
             "estado" -> runCatching { LanProtocolo.leerEstado(mensaje) }
                 .onSuccess { estado -> _uiState.update { it.copy(partidaRemota = estado, mensaje = null) } }
                 .onFailure { error -> _uiState.update { it.copy(mensaje = "Estado de partida inválido: ${error.message ?: "datos incompletos"}") } }
+            "ping" -> Unit
+            "sala_cerrada" -> salirDeSalaPorDesconexion(
+                mensaje.optString("mensaje", "El anfitrión cerró la sala.")
+            )
             "error" -> _uiState.update { it.copy(conectando = false, mensaje = mensaje.optString("mensaje", "Error de sala")) }
         }
+    }
+
+    private fun salirDeSalaPorDesconexion(motivo: String) {
+        detenerRed()
+        val nombre = _uiState.value.nombreUsuario
+        _uiState.value = InicioUiState(
+            pantalla = PantallaInicio.MENU,
+            nombreUsuario = nombre,
+            mensaje = motivo
+        )
     }
 
     private suspend fun descubrirServicio(pin: String): NsdServiceInfo = suspendCancellableCoroutine { continuation ->
@@ -407,9 +447,33 @@ class InicioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun volverAlMenu() {
+        val actual = _uiState.value
+        val nombre = actual.nombreUsuario
+        val clientesActuales = clientes.values.toList()
+        val clienteActual = clienteLan
+
+        clientes.clear()
+        clienteLan = null
+        clientesActuales.forEach { socketsAbiertos.remove(it.socket) }
+        clienteActual?.let { socketsAbiertos.remove(it.socket) }
+
         detenerRed()
-        val nombre = _uiState.value.nombreUsuario
         _uiState.value = InicioUiState(pantalla = PantallaInicio.MENU, nombreUsuario = nombre)
+
+        if (clientesActuales.isNotEmpty() || clienteActual != null) {
+            viewModelScope.launch(despachadorEnvio) {
+                if (actual.esAnfitrion) {
+                    val aviso = LanProtocolo.mensajeSalaCerrada("El anfitrión abandonó la partida.")
+                    clientesActuales.forEach {
+                        runCatching { it.enviar(aviso) }
+                        it.cerrar()
+                    }
+                } else if (clienteActual != null) {
+                    runCatching { clienteActual.enviar(LanProtocolo.mensajeSalir()) }
+                    clienteActual.cerrar()
+                }
+            }
+        }
     }
 
     private fun detenerRed() {
@@ -430,8 +494,32 @@ class InicioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        val actual = _uiState.value
+        val clientesActuales = clientes.values.toList()
+        val clienteActual = clienteLan
+
+        clientes.clear()
+        clienteLan = null
+        clientesActuales.forEach { socketsAbiertos.remove(it.socket) }
+        clienteActual?.let { socketsAbiertos.remove(it.socket) }
+
         detenerRed()
         despachadorEnvio.close()
+
+        if (clientesActuales.isNotEmpty() || clienteActual != null) {
+            Thread {
+                if (actual.esAnfitrion) {
+                    val aviso = LanProtocolo.mensajeSalaCerrada("El anfitrión cerró la aplicación.")
+                    clientesActuales.forEach {
+                        runCatching { it.enviar(aviso) }
+                        it.cerrar()
+                    }
+                } else if (clienteActual != null) {
+                    runCatching { clienteActual.enviar(LanProtocolo.mensajeSalir()) }
+                    clienteActual.cerrar()
+                }
+            }.start()
+        }
         super.onCleared()
     }
 
@@ -453,5 +541,7 @@ class InicioViewModel(application: Application) : AndroidViewModel(application) 
         private const val TIPO_SERVICIO = "_pokerhorse._tcp."
         private const val MAX_JUGADORES = 4
         private const val TIEMPO_BUSQUEDA_MS = 12_000L
+        private const val INTERVALO_PING_MS = 3_000L
+        private const val TIMEOUT_LECTURA_MS = 10_000
     }
 }
